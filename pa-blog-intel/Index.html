@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <base target="_top">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,400&family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <!-- ====================== INTRO / LOADER ====================== -->
+  <div id="loader" class="loader">
+    <div class="loader-mark">
+      <span class="loader-glyph">PA</span>
+      <div class="loader-bar"><i></i></div>
+      <span class="loader-cap">Competitive Intelligence · Blog Library</span>
+    </div>
+  </div>
+
+  <!-- ====================== APP SHELL ====================== -->
+  <div id="app" class="app" aria-hidden="true">
+
+    <!-- ---- Sidebar ---- -->
+    <aside class="rail" id="rail">
+      <div class="rail-brand">
+        <div class="brand-lockup">
+          <span class="brand-glyph">PA</span>
+          <span class="brand-text">
+            <strong>Blog Intelligence</strong>
+            <em>Payment Aggregators · India</em>
+          </span>
+        </div>
+      </div>
+
+      <nav class="rail-nav" id="nav"></nav>
+
+      <div class="rail-foot">
+        <div class="foot-line"><span class="dot"></span> Dataset live</div>
+        <div class="foot-meta">
+          <span><b id="footComp">7</b> competitors</span>
+          <span><b id="footBlogs">2,860</b> blogs</span>
+        </div>
+        <div class="foot-period">Analysis window · June 2025</div>
+      </div>
+
+      <button class="rail-toggle" id="railToggle" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+    </aside>
+
+    <!-- ---- Main ---- -->
+    <main class="main" id="main">
+      <header class="topbar" id="topbar">
+        <div class="crumb">
+          <span class="crumb-ey" id="crumbEy">Section</span>
+          <h1 class="crumb-title" id="crumbTitle">Briefing</h1>
+        </div>
+        <div class="topbar-tools" id="topbarTools"></div>
+      </header>
+
+      <div class="view" id="view"></div>
+    </main>
+  </div>
+
+  <!-- floating tooltip -->
+  <div id="tip" class="tip" role="tooltip"></div>
+
+  <?!= include('Data'); ?>
+  <?!= include('Scripts'); ?>
+</body>
+</html>

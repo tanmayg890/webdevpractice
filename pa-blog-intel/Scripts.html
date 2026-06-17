@@ -1,0 +1,684 @@
+<script>
+/* ============================================================
+   PA BLOG INTELLIGENCE — application
+   Pure vanilla JS. All data is in window.DATA (embedded at serve
+   time). No network round-trips: navigation, search and filtering
+   are entirely client-side. Long lists are rendered incrementally
+   so even a 1,103-row library stays instant.
+   ============================================================ */
+(function(){
+'use strict';
+var D = window.DATA;
+
+/* ---------- constants ---------- */
+var COMP_COLOR = {Razorpay:'#2E6FAE',Cashfree:'#1F9079',PayU:'#6B9A37',
+  Easebuzz:'#C9802E',ZaakPay:'#8267AD',PhonePe:'#5B3FA0',Paytm:'#1C97D4'};
+var GLYPH = {Razorpay:'Rz',Cashfree:'Cf',PayU:'Pu',Easebuzz:'Eb',
+  ZaakPay:'Zp',PhonePe:'Pp',Paytm:'Pt'};
+var THEME_COLOR = {
+  'Payments & Gateway':'#2E6FAE','E-Commerce & D2C':'#1F9079',
+  'Business Growth & Strategy':'#C9802E','Finance & Banking':'#5B3FA0',
+  'Developer & Integration':'#1C97D4','Compliance & Regulation':'#A8443B',
+  'Industry Insights':'#6B9A37','Risk & Operations':'#8267AD','Other':'#8A909B'};
+var THEME_ORDER = ['Payments & Gateway','E-Commerce & D2C','Business Growth & Strategy',
+  'Finance & Banking','Developer & Integration','Compliance & Regulation',
+  'Industry Insights','Risk & Operations','Other'];
+var SECTIONS = [
+  {id:'briefing',  n:'01', ey:'Executive Overview',  label:'Briefing',      title:'The Briefing',            nd:''},
+  {id:'landscape', n:'02', ey:'Theme × Competitor',  label:'Landscape',     title:'Competitive Landscape',   nd:'9 themes'},
+  {id:'competitors',n:'03',ey:'Deep Dive',           label:'Competitors',   title:'Competitor Deep-Dive',    nd:'7'},
+  {id:'topics',    n:'04', ey:'Market Whitespace',   label:'Topic Library', title:'Topic Library',           nd:'2,133'},
+  {id:'strategy',  n:'05', ey:'GTM Blog Pipeline',   label:'Strategy',      title:'Our Blog Strategy',       nd:''},
+  {id:'method',    n:'06', ey:'How We Know',          label:'Methodology',   title:'Methodology & Audit',     nd:''}
+];
+
+/* ---------- helpers ---------- */
+function $(s,r){return (r||document).querySelector(s);}
+function esc(s){if(s==null)return '';return String(s).replace(/[&<>"']/g,function(c){
+  return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function num(n){return (n==null?0:n).toLocaleString('en-IN');}
+function pct(x,d){return (x*100).toFixed(d==null?1:d)+'%';}
+function firstUrl(s){if(!s)return '';return String(s).split(',')[0].trim();}
+function debounce(fn,ms){var t;return function(){var a=arguments,c=this;clearTimeout(t);
+  t=setTimeout(function(){fn.apply(c,a);},ms);};}
+function compColorVar(name){return COMP_COLOR[name]||'#2E6FAE';}
+
+/* lerp paper->navy for heat shading */
+function heatColor(t){ // t in 0..1
+  var a=[243,239,230], b=[20,38,63];
+  var e=Math.pow(t,0.72);
+  var r=Math.round(a[0]+(b[0]-a[0])*e),g=Math.round(a[1]+(b[1]-a[1])*e),bl=Math.round(a[2]+(b[2]-a[2])*e);
+  return {bg:'rgb('+r+','+g+','+bl+')',fg:e>0.46?'#fff':'#3a4150'};
+}
+
+/* ---------- tooltip ---------- */
+var tip=$('#tip');
+function moveTip(e){var x=e.clientX,y=e.clientY,w=tip.offsetWidth,h=tip.offsetHeight;
+  var nx=x+14,ny=y+14;if(nx+w>innerWidth-8)nx=x-w-14;if(ny+h>innerHeight-8)ny=y-h-14;
+  tip.style.left=nx+'px';tip.style.top=ny+'px';}
+document.addEventListener('mouseover',function(e){
+  var t=e.target.closest('[data-tip]');if(!t)return;
+  tip.innerHTML=t.getAttribute('data-tip');tip.classList.add('show');moveTip(e);});
+document.addEventListener('mousemove',function(e){
+  if(tip.classList.contains('show')){var t=e.target.closest('[data-tip]');
+    if(!t){tip.classList.remove('show');return;}moveTip(e);}});
+document.addEventListener('mouseout',function(e){
+  if(e.target.closest('[data-tip]'))tip.classList.remove('show');});
+
+/* ---------- count-up ---------- */
+function countUp(el){
+  var to=parseFloat(el.getAttribute('data-to')),suf=el.getAttribute('data-suf')||'',
+      dec=parseInt(el.getAttribute('data-dec')||'0',10),dur=1100,st=null;
+  function step(ts){if(!st)st=ts;var p=Math.min((ts-st)/dur,1);
+    var e=1-Math.pow(1-p,3);var v=to*e;
+    el.firstChild?(el.childNodes[0].nodeValue=(dec?v.toFixed(dec):Math.round(v).toLocaleString('en-IN'))):
+      (el.textContent=(dec?v.toFixed(dec):Math.round(v).toLocaleString('en-IN')));
+    if(p<1)requestAnimationFrame(step);}
+  requestAnimationFrame(step);
+}
+
+/* ---------- incremental list ---------- */
+function chunkedList(scrollEl, footEl, items, rowHtml, batch){
+  batch=batch||40;var shown=0;
+  function render(reset){
+    if(reset){scrollEl.innerHTML='';shown=0;}
+    var end=Math.min(shown+batch,items.length),frag='';
+    for(var i=shown;i<end;i++)frag+=rowHtml(items[i],i);
+    scrollEl.insertAdjacentHTML('beforeend',frag);shown=end;
+    footEl.innerHTML = items.length===0 ? '' :
+      (shown>=items.length
+        ? '<span class="muted">All '+num(items.length)+' shown</span>'
+        : '<span class="muted">Showing '+num(shown)+' of '+num(items.length)+
+          '</span> &nbsp;<button class="btn" data-more>Load more</button>');
+  }
+  if(items.length===0){scrollEl.innerHTML='<div class="empty"><span class="serif">Nothing matches</span>Try a different search or filter.</div>';footEl.innerHTML='';return;}
+  render(true);
+  footEl.onclick=function(e){if(e.target.closest('[data-more]'))render(false);};
+  scrollEl.onscroll=function(){
+    if(shown>=items.length)return;
+    if(scrollEl.scrollTop+scrollEl.clientHeight>=scrollEl.scrollHeight-120)render(false);
+  };
+}
+
+/* animate widths after insert */
+function animBars(root){
+  var bars=(root||document).querySelectorAll('[data-w]');
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    bars.forEach(function(b){b.style.width=b.getAttribute('data-w');});});});
+}
+
+/* ============================================================
+   ROUTER
+   ============================================================ */
+var view=$('#view'), state={section:'briefing', comp:'Razorpay'};
+
+function buildNav(){
+  var nav=$('#nav');
+  nav.innerHTML=SECTIONS.map(function(s){
+    return '<button class="nav-item" data-sec="'+s.id+'">'+
+      '<span class="nx">'+s.n+'</span><span class="nl">'+s.label+'</span>'+
+      (s.nd?'<span class="nd">'+s.nd+'</span>':'')+'</button>';
+  }).join('');
+  nav.addEventListener('click',function(e){
+    var b=e.target.closest('[data-sec]');if(!b)return;go(b.getAttribute('data-sec'));
+    $('#rail').classList.remove('open');
+  });
+}
+
+function go(id){
+  state.section=id;
+  var s=SECTIONS.filter(function(x){return x.id===id;})[0];
+  $('#crumbEy').textContent=s.ey;$('#crumbTitle').textContent=s.title;
+  Array.prototype.forEach.call($('#nav').children,function(b){
+    b.classList.toggle('active',b.getAttribute('data-sec')===id);});
+  $('#topbarTools').innerHTML='';
+  view.scrollTop=0;
+  RENDER[id]();
+}
+
+/* ============================================================
+   1 · BRIEFING
+   ============================================================ */
+var RENDER={};
+RENDER.briefing=function(){
+  var c=D.cover, t=c.total, m=c.metrics.slice();
+  // sort by total desc for leaderboard
+  var lead=m.slice().sort(function(a,b){return b.total-a.total;});
+  var maxTotal=lead[0].total;
+  // computed insights (strictly from data)
+  var byYes=m.slice().sort(function(a,b){return b.yes-a.yes;});
+  var top3=byYes.slice(0,3), top3yes=top3[0].yes+top3[1].yes+top3[2].yes;
+  var top3share=top3yes/t.yes;
+  var phonepe=m.filter(function(x){return x.name==='PhonePe';})[0];
+  var zaak=m.filter(function(x){return x.name==='ZaakPay';})[0];
+  var payTheme=D.consolidated.themeMatrix.filter(function(x){return x.theme==='Payments & Gateway';})[0];
+  // underserved segments from segByComp totals
+  var segTotals=D.consolidated.segByComp.reduce(function(acc,r){
+    Object.keys(r.segs).forEach(function(k){acc[k]=(acc[k]||0)+r.segs[k];});return acc;},{});
+
+  var html='<div class="view-in">';
+  /* hero */
+  html+='<section class="hero">'+
+    '<div class="hero-ey">Competitive Intelligence · '+esc(D.meta.period)+'</div>'+
+    '<h1>What India’s payment aggregators are really publishing for SMBs.</h1>'+
+    '<p>A full-library teardown of <b>seven competitor blogs</b> — every post discovered, classified into nine MECE themes and tagged to eight merchant segments. '+
+    'Of <b>'+num(t.total)+'</b> blogs analysed, <b>'+num(t.yes)+'</b> are relevant to the SMB segment we sell into.</p>'+
+    '<div class="statband">'+
+      stat(t.total,'Blogs analysed','across 7 competitor libraries')+
+      stat(t.yes,'SMB-relevant','classified YES · '+pct(t.pct,0)+' of total')+
+      stat(7,'Competitors','Razorpay → Paytm')+
+      stat(9,'MECE themes','+ 8 merchant segments')+
+    '</div></section>';
+
+  /* leaderboard */
+  html+='<div class="card block" style="margin-bottom:24px">'+
+    '<div class="block-head"><h3>The field, by library size</h3>'+
+      '<span class="meta">Solid = SMB-relevant · hatched = not relevant</span></div>'+
+    '<div class="lead">';
+  lead.forEach(function(r){
+    var col=compColorVar(r.name);
+    html+='<div class="lead-row">'+
+      '<div class="lead-name"><span class="swatch" style="background:'+col+'"></span>'+esc(r.name)+'</div>'+
+      '<div class="lead-track"><div class="lead-split">'+
+        '<div class="lead-yes" data-w="'+(r.yes/maxTotal*100)+'%" style="width:0;background:'+col+'" '+
+          'data-tip="<span class=\'tg\'>'+esc(r.name)+'</span><b>'+num(r.yes)+'</b> SMB-relevant"></div>'+
+        '<div class="lead-no" data-w="'+(r.no/maxTotal*100)+'%" style="width:0" '+
+          'data-tip="<b>'+num(r.no)+'</b> not relevant"></div>'+
+      '</div></div>'+
+      '<div class="lead-val">'+num(r.total)+'<small>'+pct(r.pct,0)+' rel.</small></div>'+
+    '</div>';
+  });
+  html+='</div></div>';
+
+  /* insights */
+  html+='<div class="eyebrow" style="margin:6px 0 14px">What the data says</div>';
+  html+='<div class="insights">';
+  html+=insight('#15314a','#fff','01 · Concentration',
+    'Three players own the field',
+    'Razorpay, PayU and Cashfree alone account for <b>'+num(top3yes)+'</b> of '+num(t.yes)+
+    ' SMB-relevant blogs — <b>'+pct(top3share,0)+'</b> of the entire competitive corpus. The long tail (Easebuzz, ZaakPay, PhonePe, Paytm) adds just '+num(t.yes-top3yes)+'.');
+  html+=insight('var(--gold-wash)','var(--gold)','02 · Centre of gravity',
+    'Payments is where everyone plays',
+    'A single theme — <b>Payments &amp; Gateway</b> — carries <b>'+num(payTheme.total)+'</b> blogs, <b>'+pct(payTheme.pct,0)+'</b> of all SMB-relevant content. It is the universal must-have and the most crowded battleground.');
+  html+=insight('var(--warn-wash)','var(--warn)','03 · A player sitting out',
+    'PhonePe barely speaks to SMBs',
+    'PhonePe has '+num(phonepe.total)+' blogs but only <b>'+num(phonepe.yes)+'</b> ('+pct(phonepe.pct,1)+') are SMB-relevant — a consumer-first content motion. ZaakPay is the inverse: <b>'+pct(zaak.pct,1)+'</b> relevant, the most focused library in the set.');
+  html+=insight('var(--pos-wash)','var(--pos)','04 · The open ground',
+    'Whole segments are underserved',
+    'Across all seven competitors combined, only <b>'+num(segTotals['NGOs, Charity & Donations'])+'</b> blogs touch NGOs/Charity, <b>'+num(segTotals['Education & Learning'])+'</b> touch Education and <b>'+num(segTotals['Healthcare & Wellness'])+'</b> touch Healthcare. That is the whitespace our pipeline targets.');
+  html+='</div>';
+
+  html+='</div>';
+  view.innerHTML=html;
+  // animate
+  view.querySelectorAll('.stat .v').forEach(countUp);
+  animBars(view);
+};
+function stat(v,k,h){
+  return '<div class="stat"><div class="v tnum" data-to="'+v+'">0</div>'+
+    '<div class="k">'+esc(k)+'</div><div class="h">'+esc(h)+'</div></div>';}
+function insight(bg,fg,badge,title,body){
+  return '<article class="card insight"><div class="ic">'+
+    '<span class="badge" style="background:'+bg+';color:'+fg+'">'+esc(badge)+'</span></div>'+
+    '<h3>'+esc(title)+'</h3><p>'+body+'</p></article>';}
+
+/* ============================================================
+   2 · LANDSCAPE
+   ============================================================ */
+var landMode='count';
+RENDER.landscape=function(){
+  $('#topbarTools').innerHTML=
+    '<div class="seg" id="landSeg"><button data-m="count" class="'+(landMode==='count'?'on':'')+'">Counts</button>'+
+    '<button data-m="share" class="'+(landMode==='share'?'on':'')+'">Share of mix</button></div>';
+  $('#landSeg').onclick=function(e){var b=e.target.closest('[data-m]');if(!b)return;
+    landMode=b.getAttribute('data-m');RENDER.landscape();};
+
+  var cm=D.consolidated, comps=D.compOrder;
+  var rows=cm.themeMatrix.filter(function(r){return r.total>0;});
+  var pmap={};cm.pctMatrix.forEach(function(p){pmap[p.theme]=p.pct;});
+  // max for shading
+  var maxCell=0;rows.forEach(function(r){comps.forEach(function(c){if(r.counts[c]>maxCell)maxCell=r.counts[c];});});
+  var maxPct=0;rows.forEach(function(r){comps.forEach(function(c){var v=pmap[r.theme]?pmap[r.theme][c]:0;if(v>maxPct)maxPct=v;});});
+
+  var html='<div class="view-in">';
+  html+='<p class="lede" style="margin-bottom:22px">Every SMB-relevant blog, mapped to one of nine mutually-exclusive themes. '+
+    'Read <b>down a column</b> to see a competitor’s editorial priorities; read <b>across a row</b> to see who owns a theme. '+
+    (landMode==='count'?'Cells show blog counts.':'Cells show each theme’s share of that competitor’s library.')+'</p>';
+
+  /* heatmap */
+  html+='<div class="card block" style="margin-bottom:18px"><div class="heat-wrap"><table class="heat"><thead><tr>'+
+    '<th class="rh" style="text-align:left">Theme</th>';
+  comps.forEach(function(c){html+='<th><span class="cdot" style="background:'+compColorVar(c)+'"></span>'+esc(c)+'</th>';});
+  html+='<th style="padding-left:14px">Total</th></tr></thead><tbody>';
+  rows.forEach(function(r){
+    html+='<tr><td class="rh">'+esc(r.theme)+'<small>'+pct(r.pct,1)+' of corpus</small></td>';
+    comps.forEach(function(c){
+      var v=r.counts[c]; var disp, t, tipv;
+      if(landMode==='count'){disp=v; t=maxCell?v/maxCell:0; tipv=num(v)+' blogs';}
+      else{var pv=pmap[r.theme]?pmap[r.theme][c]:0; disp=v?pct(pv,0):''; t=maxPct?pv/maxPct:0; tipv=num(v)+' blogs · '+pct(pv,1)+' of library';}
+      var col=heatColor(v?t:0);
+      html+='<td class="heat-cell"><div class="hc" style="background:'+(v?col.bg:'var(--line-2)')+';color:'+(v?col.fg:'var(--ink-3)')+'" '+
+        'data-tip="<span class=\'tg\'>'+esc(c)+'</span><b>'+esc(r.theme)+'</b><br>'+tipv+'">'+(v?disp:'·')+'</div></td>';
+    });
+    html+='<td class="rtot">'+num(r.total)+'</td></tr>';
+  });
+  html+='</tbody><tfoot><tr><td class="rh">Total SMB-relevant</td>';
+  comps.forEach(function(c){html+='<td>'+num(cm.colTotals[c])+'</td>';});
+  html+='<td class="rtot">'+num(cm.colTotals.total)+'</td></tr></tfoot></table></div></div>';
+
+  /* theme leadership + segment focus */
+  html+='<div class="grid g-2">';
+  // theme leadership
+  html+='<div class="card block"><div class="block-head"><h3>Theme leadership</h3>'+
+    '<span class="meta">total blogs across all 7</span></div>';
+  var maxRow=Math.max.apply(null,rows.map(function(r){return r.total;}));
+  rows.slice().sort(function(a,b){return b.total-a.total;}).forEach(function(r){
+    var lead=comps.map(function(c){return {c:c,v:r.counts[c]};}).sort(function(a,b){return b.v-a.v;})[0];
+    html+='<div class="theme-row"><div class="tn">'+esc(r.theme)+
+      '<small>led by '+esc(lead.c)+' ('+num(lead.v)+')</small></div>'+
+      '<div class="theme-bar"><i data-w="'+(r.total/maxRow*100)+'%" style="width:0;background:'+THEME_COLOR[r.theme]+'"></i></div>'+
+      '<div class="tv">'+num(r.total)+'<small> · '+pct(r.pct,0)+'</small></div></div>';
+  });
+  html+='</div>';
+  // segment focus (by competitor)  -> show segment totals as bars
+  var segNames=cm.segNames;
+  var segTotals=cm.segByComp.reduce(function(acc,r){segNames.forEach(function(k){acc[k]=(acc[k]||0)+r.segs[k];});return acc;},{});
+  var segArr=segNames.map(function(k){return {k:k,v:segTotals[k]};}).sort(function(a,b){return b.v-a.v;});
+  var maxSeg=segArr[0].v;
+  html+='<div class="card block"><div class="block-head"><h3>Merchant-segment focus</h3>'+
+    '<span class="meta">blogs tagged, all competitors</span></div>';
+  segArr.forEach(function(s){
+    var lab=s.k==='all'?'Generic (any merchant)':s.k;
+    html+='<div class="theme-row"><div class="tn" style="font-size:12.5px">'+esc(shortSeg(lab))+'</div>'+
+      '<div class="theme-bar"><i data-w="'+(s.v/maxSeg*100)+'%" style="width:0;background:'+(s.k==='all'?'#8A909B':'var(--navy-soft)')+'"></i></div>'+
+      '<div class="tv">'+num(s.v)+'</div></div>';
+  });
+  html+='<p class="muted mt16" style="font-size:11.5px">Multi-segment blogs are counted in each segment they touch. “Generic” = content any merchant benefits from.</p>';
+  html+='</div></div>';
+
+  /* segment x theme matrix */
+  html+='<div class="card block mt24"><div class="block-head"><h3>Where each segment is served</h3>'+
+    '<span class="meta">segment × theme · blog counts</span></div><div class="heat-wrap">';
+  html+=segMatrix(cm.segByTheme, segNames);
+  html+='</div></div>';
+
+  html+='</div>';
+  view.innerHTML=html;animBars(view);
+};
+function shortSeg(s){return s
+  .replace('Ecommerce via Plugins (WooCommerce/Shopify, etc.)','Ecommerce · Plugins')
+  .replace('Ecommerce Direct/Others','Ecommerce · Direct')
+  .replace('SaaS & Professional Services','SaaS / Professional')
+  .replace('NGOs, Charity & Donations','NGOs / Charity')
+  .replace('Online Food, Travel & Hospitality','Food / Travel / Hosp.')
+  .replace('Healthcare & Wellness','Healthcare')
+  .replace('Education & Learning','Education');}
+function segMatrix(byTheme, segNames){
+  var max=0;byTheme.forEach(function(r){segNames.forEach(function(k){if(r.segs[k]>max)max=r.segs[k];});});
+  var h='<table class="segmx" style="min-width:780px"><thead><tr><th>Theme</th>';
+  segNames.forEach(function(k){h+='<th>'+esc(shortSeg(k==='all'?'Generic':k))+'</th>';});
+  h+='</tr></thead><tbody>';
+  byTheme.filter(function(r){return THEME_ORDER.indexOf(r.theme)>-1 && sumSegs(r.segs)>0;}).forEach(function(r){
+    h+='<tr><td>'+esc(r.theme)+'</td>';
+    segNames.forEach(function(k){var v=r.segs[k];var col=heatColor(max?v/max:0);
+      h+='<td><div class="sc" style="background:'+(v?col.bg:'var(--line-2)')+';color:'+(v?col.fg:'var(--ink-3)')+'" '+
+      'data-tip="<span class=\'tg\'>'+esc(shortSeg(k==='all'?'Generic':k))+'</span><b>'+esc(r.theme)+'</b><br>'+num(v)+' blogs">'+(v||'·')+'</div></td>';});
+    h+='</tr>';
+  });
+  h+='</tbody></table>';
+  return h;
+}
+function sumSegs(s){var t=0;for(var k in s)t+=s[k];return t;}
+
+/* ============================================================
+   3 · COMPETITORS
+   ============================================================ */
+var compFilter={theme:'all', rel:'all', q:''};
+RENDER.competitors=function(){
+  var comps=D.compOrder;
+  var html='<div class="view-in">';
+  // tabs
+  html+='<div class="comp-tabs">';
+  comps.forEach(function(c){
+    var cd=D.competitors[c];
+    html+='<button class="comp-tab'+(state.comp===c?' on':'')+'" data-c="'+esc(c)+'" style="--accent:'+compColorVar(c)+'">'+
+      '<span class="cb" style="background:'+compColorVar(c)+'">'+GLYPH[c]+'</span>'+
+      '<span class="ct"><b>'+esc(c)+'</b><span>'+num(cd.totals['GRAND TOTAL'])+' blogs</span></span></button>';
+  });
+  html+='</div><div id="compBody"></div></div>';
+  view.innerHTML=html;
+  $('.comp-tabs').addEventListener('click',function(e){
+    var b=e.target.closest('[data-c]');if(!b)return;
+    state.comp=b.getAttribute('data-c');compFilter={theme:'all',rel:'all',q:''};
+    Array.prototype.forEach.call(this.children,function(x){x.classList.toggle('on',x.getAttribute('data-c')===state.comp);});
+    renderCompBody();
+  });
+  renderCompBody();
+};
+function renderCompBody(){
+  var c=state.comp, cd=D.competitors[c], col=compColorVar(c);
+  var yes=cd.totals['TOTAL YES'],no=cd.totals['TOTAL NO'],gt=cd.totals['GRAND TOTAL'];
+  var rel=yes/gt;
+  var homepage=D.cover.metrics.filter(function(m){return m.name===c;})[0].homepage;
+  var body=$('#compBody');
+
+  var h='';
+  /* hero */
+  h+='<div class="card comp-hero" style="--accent:'+col+'">'+
+    '<div class="ch-l"><h2><span class="ch-glyph" style="background:'+col+'">'+GLYPH[c]+'</span>'+esc(c)+'</h2>'+
+    '<a href="'+esc(homepage)+'" target="_blank" rel="noopener">'+esc(homepage)+' ↗</a></div>'+
+    '<div class="comp-kpis">'+
+      compKpi(gt,'Total blogs',false)+
+      compKpi(yes,'SMB-relevant',true)+
+      compKpi(no,'Not relevant',false)+
+      '<div class="comp-kpi accent"><div class="v tnum">'+pct(rel,0)+'</div><div class="k">Relevance</div></div>'+
+    '</div></div>';
+
+  /* theme mix + segment mix */
+  h+='<div class="grid g-2" style="margin-bottom:18px">';
+  // theme mix
+  h+='<div class="card block"><div class="block-head"><h3>Theme mix</h3><span class="meta">% of SMB-relevant blogs</span></div><div class="mix">';
+  var maxT=Math.max.apply(null,cd.themes.map(function(t){return t.count;}));
+  cd.themes.forEach(function(t){
+    h+='<div class="mix-row"><div class="ml">'+esc(t.theme)+'</div>'+
+      '<div class="mix-bar"><i data-w="'+(t.count/maxT*100)+'%" style="width:0;background:'+(THEME_COLOR[t.theme]||col)+'" '+
+      'data-tip="<b>'+esc(t.theme)+'</b><br>'+num(t.count)+' blogs · '+pct(t.pct,1)+'"></i></div>'+
+      '<div class="mv">'+num(t.count)+'</div></div>';
+  });
+  h+='</div></div>';
+  // segment mix
+  h+='<div class="card block"><div class="block-head"><h3>Segment mix</h3><span class="meta">merchant tags · % of relevant</span></div><div class="mix">';
+  var maxS=Math.max.apply(null,cd.segments.map(function(s){return s.count;}));
+  cd.segments.forEach(function(s){
+    var lab=s.tag==='all'?'Generic (any merchant)':shortSeg(s.tag);
+    h+='<div class="mix-row"><div class="ml">'+esc(lab)+'</div>'+
+      '<div class="mix-bar"><i data-w="'+(s.count/maxS*100)+'%" style="width:0;background:'+(s.tag==='all'?'#9aa1ad':col)+'" '+
+      'data-tip="<b>'+esc(lab)+'</b><br>'+num(s.count)+' blogs · '+pct(s.pct,1)+'"></i></div>'+
+      '<div class="mv">'+num(s.count)+'</div></div>';
+  });
+  h+='</div></div></div>';
+
+  /* full blog list */
+  h+='<div class="block-head" style="margin:8px 0 12px"><h3 class="serif" style="font-size:18px">Complete blog library</h3>'+
+    '<span class="meta">every post discovered · '+num(gt)+' total</span></div>';
+  // toolbar: theme filter pills + relevance + search
+  h+='<div class="toolbar">';
+  h+='<div class="filterpills" id="cThemePills">'+themePill('all','All themes',gt,compFilter.theme==='all');
+  cd.themes.forEach(function(t){h+=themePill(t.theme,t.theme,t.count,compFilter.theme===t.theme);});
+  h+='</div><div class="spacer"></div>';
+  h+='<div class="seg" id="cRel"><button data-r="all" class="'+(compFilter.rel==='all'?'on':'')+'">All</button>'+
+     '<button data-r="YES" class="'+(compFilter.rel==='YES'?'on':'')+'">Relevant</button>'+
+     '<button data-r="NO" class="'+(compFilter.rel==='NO'?'on':'')+'">Not</button></div>';
+  h+='<div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'+
+     '<input id="cSearch" placeholder="Search '+num(gt)+' titles…" value="'+esc(compFilter.q)+'"></div>';
+  h+='</div>';
+  h+='<div class="list"><div class="list-head" style="grid-template-columns:1fr auto">'+
+    '<span>Blog title</span><span>Theme · Segment · Relevance</span></div>'+
+    '<div class="list-scroll" id="cScroll"></div><div class="list-foot" id="cFoot"></div></div>';
+
+  body.innerHTML=h;animBars(body);
+  // listeners
+  $('#cThemePills').onclick=function(e){var b=e.target.closest('[data-t]');if(!b)return;
+    compFilter.theme=b.getAttribute('data-t');renderCompBody();};
+  $('#cRel').onclick=function(e){var b=e.target.closest('[data-r]');if(!b)return;
+    compFilter.rel=b.getAttribute('data-r');renderCompBody();};
+  $('#cSearch').oninput=debounce(function(){compFilter.q=this.value;fillCompList();},160);
+  // keep focus position
+  fillCompList();
+  var si=$('#cSearch');if(compFilter.q){si.focus();si.setSelectionRange(si.value.length,si.value.length);}
+}
+function compKpi(v,k,accent){
+  return '<div class="comp-kpi'+(accent?' accent':'')+'"><div class="v tnum">'+num(v)+'</div><div class="k">'+esc(k)+'</div></div>';}
+function themePill(val,label,n,on){
+  return '<button class="fpill'+(on?' on':'')+'" data-t="'+esc(val)+'">'+esc(label)+'<span class="n">'+num(n)+'</span></button>';}
+function fillCompList(){
+  var cd=D.competitors[state.comp];
+  var q=compFilter.q.trim().toLowerCase();
+  var items=cd.blogs.filter(function(b){ // [url,title,rel,theme,seg]
+    if(compFilter.rel!=='all' && b[2]!==compFilter.rel)return false;
+    if(compFilter.theme!=='all'){ if(b[3]!==compFilter.theme)return false; }
+    if(q && b[1].toLowerCase().indexOf(q)<0)return false;
+    return true;
+  });
+  chunkedList($('#cScroll'),$('#cFoot'),items,compRow,50);
+}
+function compRow(b){ // [url,title,rel,theme,seg]
+  var rel=b[2]==='YES';
+  var seg=b[4]&&b[4]!=='—'?b[4]:'';
+  var meta='';
+  if(b[3]&&b[3]!=='—')meta+='<span class="tag" style="background:'+hexA(THEME_COLOR[b[3]]||'#888',.12)+';color:'+(THEME_COLOR[b[3]]||'#555')+'">'+esc(b[3])+'</span>';
+  if(seg)meta+='<span class="tag">'+esc(shortSeg(seg))+'</span>';
+  meta+=rel?'<span class="rel-yes">SMB</span>':'<span class="rel-no">N/A</span>';
+  return '<div class="row" style="grid-template-columns:1fr auto;gap:16px">'+
+    '<div class="rt"><a href="'+esc(b[0])+'" target="_blank" rel="noopener">'+esc(b[1])+
+      ' <span class="ex">↗</span></a></div>'+
+    '<div class="rmeta">'+meta+'</div></div>';
+}
+function hexA(hex,a){var h=hex.replace('#','');var r=parseInt(h.substr(0,2),16),g=parseInt(h.substr(2,2),16),b=parseInt(h.substr(4,2),16);
+  return 'rgba('+r+','+g+','+b+','+a+')';}
+
+/* ============================================================
+   4 · TOPIC LIBRARY
+   ============================================================ */
+var topFilter={theme:'all', q:'', mode:'all'};
+RENDER.topics=function(){
+  var tl=D.topicLibrary, sum=tl.summary;
+  var tot=sum.filter(function(s){return s.theme==='TOTAL';})[0];
+  var html='<div class="view-in">';
+  html+='<p class="lede" style="margin-bottom:20px">The deduplicated union of every SMB-relevant topic across all seven competitors — '+
+    '<b>'+num(tot.raw)+'</b> raw topics collapsed to <b>'+num(tot.unique)+'</b> unique. '+
+    'Topics covered by <b>more than one competitor</b> are proven, contested ground; the long tail is where whitespace lives.</p>';
+
+  // summary strip
+  html+='<div class="card block" style="margin-bottom:18px"><div class="block-head"><h3>Library by theme</h3>'+
+    '<span class="meta">'+num(tot.multi)+' topics shared by 2+ competitors</span></div><div class="mix">';
+  var themes=sum.filter(function(s){return s.theme!=='TOTAL'&&s.unique>0;});
+  var maxU=Math.max.apply(null,themes.map(function(s){return s.unique;}));
+  themes.forEach(function(s){
+    html+='<div class="mix-row" style="grid-template-columns:200px 1fr 84px"><div class="ml">'+esc(s.theme)+'</div>'+
+      '<div class="mix-bar"><i data-w="'+(s.unique/maxU*100)+'%" style="width:0;background:'+(THEME_COLOR[s.theme]||'#888')+'" '+
+      'data-tip="<b>'+esc(s.theme)+'</b><br>'+num(s.unique)+' unique · '+num(s.raw)+' raw—'+(s.multi||0)+' multi-competitor"></i></div>'+
+      '<div class="mv">'+num(s.unique)+(s.multi?' <span class="muted" style="font-weight:500">· '+s.multi+'×</span>':'')+'</div></div>';
+  });
+  html+='</div></div>';
+
+  // toolbar
+  html+='<div class="toolbar"><div class="filterpills" id="tPills">';
+  html+=themePill('all','All themes',tot.unique,topFilter.theme==='all');
+  tl.themes.forEach(function(t){html+=themePill(t.name,t.name,t.topics.length,topFilter.theme===t.name);});
+  html+='</div><div class="spacer"></div>';
+  html+='<div class="seg" id="tMode"><button data-x="all" class="'+(topFilter.mode==='all'?'on':'')+'">All topics</button>'+
+        '<button data-x="multi" class="'+(topFilter.mode==='multi'?'on':'')+'">Shared only</button></div>';
+  html+='<div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'+
+        '<input id="tSearch" placeholder="Search topics…" value="'+esc(topFilter.q)+'"></div></div>';
+  html+='<div class="list"><div class="list-head" style="grid-template-columns:1fr auto"><span>Topic</span><span>Covered by</span></div>'+
+        '<div class="list-scroll" id="tScroll"></div><div class="list-foot" id="tFoot"></div></div>';
+  html+='</div>';
+  view.innerHTML=html;animBars(view);
+
+  $('#tPills').onclick=function(e){var b=e.target.closest('[data-t]');if(!b)return;topFilter.theme=b.getAttribute('data-t');RENDER.topics();};
+  $('#tMode').onclick=function(e){var b=e.target.closest('[data-x]');if(!b)return;topFilter.mode=b.getAttribute('data-x');RENDER.topics();};
+  $('#tSearch').oninput=debounce(function(){topFilter.q=this.value;fillTopics();},160);
+  fillTopics();
+  var si=$('#tSearch');if(topFilter.q){si.focus();si.setSelectionRange(si.value.length,si.value.length);}
+};
+function topicPool(){
+  var tl=D.topicLibrary, out=[];
+  tl.themes.forEach(function(t){
+    if(topFilter.theme!=='all' && t.name!==topFilter.theme)return;
+    t.topics.forEach(function(tp){ // [title, coveredBy, urls]
+      out.push({title:tp[0], by:tp[1], urls:tp[2], theme:t.name});
+    });
+  });
+  return out;
+}
+function fillTopics(){
+  var q=topFilter.q.trim().toLowerCase();
+  var items=topicPool().filter(function(tp){
+    var multi=isMulti(tp.by);
+    if(topFilter.mode==='multi' && !multi)return false;
+    if(q && tp.title.toLowerCase().indexOf(q)<0 && (tp.by||'').toLowerCase().indexOf(q)<0)return false;
+    return true;
+  });
+  chunkedList($('#tScroll'),$('#tFoot'),items,topicRow,50);
+}
+function isMulti(by){if(!by)return false;return String(by).indexOf(',')>-1;}
+function topicRow(tp){
+  var by=String(tp.by||'');
+  var names=by.split(',').map(function(s){return s.trim();}).filter(Boolean);
+  var urls=String(tp.urls||'').split(',').map(function(s){return s.trim();});
+  var multi=names.length>1;
+  var covHtml='';
+  if(multi){
+    covHtml='<span class="wspace" data-tip="Covered by '+esc(names.join(', '))+'">◆ '+names.length+' competitors</span>';
+  }
+  names.forEach(function(n,i){
+    covHtml+='<a class="cov" href="'+esc(urls[i]||urls[0]||'#')+'" target="_blank" rel="noopener" '+
+      'data-tip="'+esc(n)+'"><span class="cdot" style="background:'+(COMP_COLOR[n]||'#888')+'"></span>'+
+      '<span style="font-size:11.5px;color:var(--ink-2);font-weight:500">'+esc(n)+'</span></a>';
+  });
+  var themeTag='<span class="tag" style="background:'+hexA(THEME_COLOR[tp.theme]||'#888',.12)+';color:'+(THEME_COLOR[tp.theme]||'#555')+'">'+esc(tp.theme)+'</span>';
+  return '<div class="row" style="grid-template-columns:1fr 230px;gap:18px">'+
+    '<div class="rt"><a href="'+esc(urls[0]||'#')+'" target="_blank" rel="noopener">'+esc(tp.title)+' <span class="ex">↗</span></a>'+
+      '<div style="margin-top:6px">'+themeTag+'</div></div>'+
+    '<div class="rmeta" style="gap:9px">'+covHtml+'</div></div>';
+}
+
+/* ============================================================
+   5 · STRATEGY
+   ============================================================ */
+RENDER.strategy=function(){
+  var g=D.gtm;
+  var html='<div class="view-in">';
+  html+='<p class="lede" style="margin-bottom:8px"><b>'+esc(g.title)+'</b></p>'+
+    '<p class="muted" style="margin-bottom:24px">'+esc(g.subtitle)+'</p>';
+
+  /* theme selection */
+  html+='<div class="eyebrow" style="margin-bottom:12px">01 · Theme priorities</div><div class="prio">';
+  g.themeSelection.forEach(function(t){
+    var p1=/P1/.test(t.priority);
+    html+='<div class="prio-row"><span class="prio-badge '+(p1?'p1':'p2')+'">'+esc(t.priority)+'</span>'+
+      '<div class="prio-th">'+esc(t.theme)+'<span class="fit">'+esc(t.fit)+'</span></div>'+
+      '<div class="prio-why">'+esc(t.why)+'<span class="cred">'+esc(t.credibility)+'</span></div></div>';
+  });
+  html+='</div>';
+
+  /* first 5 */
+  html+='<div class="eyebrow" style="margin:32px 0 6px">02 · Deploy immediately</div>'+
+    '<p class="muted" style="margin-bottom:16px">Five topics validated by competitive whitespace, segment demand and trust-building priority — no feedback needed to ship.</p>';
+  html+='<div class="blog-cards">';
+  g.first5.forEach(function(b){html+=blogCard(b,false);});
+  html+='</div>';
+
+  /* rubrics */
+  html+='<div class="eyebrow" style="margin:34px 0 6px">03 · Feedback rubrics</div>'+
+    '<p class="muted" style="margin-bottom:16px">Evaluate the first five blogs after 30 days. The tuning direction below decides what ships next.</p>';
+  html+='<div class="card block"><table class="rubric"><thead><tr><th>Metric</th><th>Target</th>'+
+    '<th>If below target</th><th>If above target</th></tr></thead><tbody>';
+  g.rubrics.forEach(function(r){
+    html+='<tr><td class="met">'+esc(r.metric)+'</td><td class="tgt">'+esc(r.target)+'</td>'+
+      '<td><span class="dn">▼</span> '+esc(r.below)+'</td><td><span class="up">▲</span> '+esc(r.above)+'</td></tr>';
+  });
+  html+='</tbody></table></div>';
+
+  /* next 5 */
+  html+='<div class="eyebrow" style="margin:34px 0 6px">04 · Deploy after feedback tuning</div>'+
+    '<p class="muted" style="margin-bottom:16px">Refined based on which of the first five performed best.</p>';
+  html+='<div class="blog-cards">';
+  g.next5.forEach(function(b){html+=blogCard(b,true);});
+  html+='</div>';
+
+  /* calendar */
+  html+='<div class="eyebrow" style="margin:34px 0 14px">05 · Production calendar · 15 blogs / month</div>';
+  html+='<div class="cal">';
+  g.calendar.forEach(function(c){
+    html+='<div class="card cal-card"><div class="cal-m">'+esc(c.month)+'</div><h4>'+esc(c.blogs)+'</h4>'+
+      '<div class="cal-row"><b>Themes</b>'+esc(c.themes)+'</div>'+
+      '<div class="cal-row"><b>Segments</b>'+esc(c.segments)+'</div>'+
+      '<div class="cal-row"><b>Focus</b>'+esc(c.focus)+'</div></div>';
+  });
+  html+='</div>';
+
+  html+='</div>';
+  view.innerHTML=html;
+};
+function blogCard(b,isNext){
+  var col=THEME_COLOR[b.theme]||'#888';
+  return '<article class="card bcard"><span class="bn">'+esc(b.n)+'</span>'+
+    '<div class="bmeta"><span class="tag" style="background:'+hexA(col,.12)+';color:'+col+'">'+esc(b.theme)+'</span>'+
+    '<span class="tag">'+esc(shortSeg(b.segment==='all'?'All segments':b.segment))+'</span></div>'+
+    '<h4>'+esc(b.title)+'</h4><p>'+esc(b.note)+'</p>'+
+    (isNext?'<div class="cond"><b>Condition ·</b> '+esc(b.note)+'</div>':'')+'</article>';
+}
+
+/* ============================================================
+   6 · METHODOLOGY
+   ============================================================ */
+RENDER.method=function(){
+  var a=D.audit;
+  var html='<div class="view-in">';
+  html+='<p class="lede" style="margin-bottom:24px">How the corpus was built and validated. '+
+    'Nothing here is hand-waved: themes were checked for mutual exclusivity by parallel audit agents, '+
+    'and every classification is reproducible from keyword rules.</p>';
+
+  /* validation + methodology */
+  html+='<div class="grid g-2" style="margin-bottom:18px">';
+  html+='<div class="card block"><div class="block-head"><h3>MECE validation</h3></div><dl class="kv">';
+  a.validation.forEach(function(r){html+=kvRow(r.k,r.v);});
+  html+='</dl></div>';
+  html+='<div class="card block"><div class="block-head"><h3>Segment classification</h3></div><dl class="kv">';
+  a.methodology.forEach(function(r){html+=kvRow(r.k,r.v);});
+  html+='</dl></div></div>';
+
+  /* theme definitions */
+  html+='<div class="card block" style="margin-bottom:18px"><div class="block-head"><h3>The nine themes, defined</h3>'+
+    '<span class="meta">mutually exclusive, collectively exhaustive</span></div><dl class="deflist">';
+  a.themeDefs.forEach(function(d){
+    var def=esc(d.definition).replace(/BOUNDARY:/,'<span class="bd">BOUNDARY:</span>');
+    html+='<div class="defitem"><dt style="color:'+(THEME_COLOR[d.theme]||'var(--ink)')+'">'+esc(d.theme)+'</dt><dd>'+def+'</dd></div>';
+  });
+  html+='</dl></div>';
+
+  /* boundary rules + fix breakdown */
+  html+='<div class="grid g-2" style="margin-bottom:18px">';
+  html+='<div class="card block"><div class="block-head"><h3>Boundary rules</h3><span class="meta">edge-case tie-breakers</span></div><div class="rules">';
+  a.boundaryRules.forEach(function(r){
+    var parts=r.split(':');var head=parts.shift();
+    html+='<div class="rule"><span class="rk"></span><div><b>'+esc(head.trim())+'</b>'+(parts.length?': '+esc(parts.join(':').trim()):'')+'</div></div>';
+  });
+  html+='</div></div>';
+  html+='<div class="card block"><div class="block-head"><h3>Reclassification log</h3><span class="meta">61 fixes + 495 renamed</span></div><div class="fixlist">';
+  a.fixes.forEach(function(f){
+    var rename=/Rename/.test(f.change);
+    html+='<div class="fix-row"><span class="fc'+(rename?' rename':'')+'">'+esc(f.change)+'</span><span class="fd">'+esc(f.details)+'</span></div>';
+  });
+  html+='</div></div></div>';
+
+  /* supporting files */
+  html+='<div class="card block"><div class="block-head"><h3>Supporting evidence</h3>'+
+    '<span class="meta">underlying research artifacts</span></div><ul class="files">';
+  a.supportingFiles.forEach(function(f){html+='<li>'+esc(f)+'</li>';});
+  html+='</ul></div>';
+
+  html+='</div>';
+  view.innerHTML=html;
+};
+function kvRow(k,v){return '<div class="kv-row"><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>';}
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+function boot(){
+  $('#footComp').textContent='7';
+  $('#footBlogs').textContent=num(D.cover.total.total);
+  buildNav();
+  $('#railToggle').onclick=function(){$('#rail').classList.toggle('open');};
+  go('briefing');
+  // reveal
+  var app=$('#app'),loader=$('#loader');
+  app.removeAttribute('aria-hidden');
+  setTimeout(function(){app.classList.add('ready');loader.classList.add('done');},520);
+}
+if(document.readyState!=='loading')boot();else document.addEventListener('DOMContentLoaded',boot);
+})();
+</script>
